@@ -1,0 +1,144 @@
+{
+  ".svelte-kit/generated/server/internal.js": {
+    "file": "internal.js",
+    "name": "internal",
+    "src": ".svelte-kit/generated/server/internal.js",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "_bundle.js": {
+    "file": "chunks/bundle.js",
+    "name": "bundle",
+    "css": [
+      "_app/immutable/assets/bundle.DLRRr3rp.css"
+    ]
+  },
+  "node_modules/@sveltejs/kit/src/runtime/components/layout.svelte": {
+    "file": "entries/fallbacks/layout.svelte.js",
+    "name": "entries/fallbacks/layout.svelte",
+    "src": "node_modules/@sveltejs/kit/src/runtime/components/layout.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "node_modules/@sveltejs/kit/src/runtime/server/index.js": {
+    "file": "index.js",
+    "name": "index",
+    "src": "node_modules/@sveltejs/kit/src/runtime/server/index.js",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/+error.svelte": {
+    "file": "entries/pages/_error.svelte.js",
+    "name": "entries/pages/_error.svelte",
+    "src": "src/routes/+error.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/+layout.js": {
+    "file": "entries/pages/_layout.js",
+    "name": "entries/pages/_layout",
+    "src": "src/routes/+layout.js",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/+layout.svelte": {
+    "file": "entries/pages/_layout.svelte.js",
+    "name": "entries/pages/_layout.svelte",
+    "src": "src/routes/+layout.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/+page.svelte": {
+    "file": "entries/pages/_page.svelte.js",
+    "name": "entries/pages/_page.svelte",
+    "src": "src/routes/+page.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/login/+page.svelte": {
+    "file": "entries/pages/login/_page.svelte.js",
+    "name": "entries/pages/login/_page.svelte",
+    "src": "src/routes/login/+page.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/logout/+page.js": {
+    "file": "entries/pages/logout/_page.js",
+    "name": "entries/pages/logout/_page",
+    "src": "src/routes/logout/+page.js",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/logout/+page.svelte": {
+    "file": "entries/pages/logout/_page.svelte.js",
+    "name": "entries/pages/logout/_page.svelte",
+    "src": "src/routes/logout/+page.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/player/+page.js": {
+    "file": "entries/pages/player/_page.js",
+    "name": "entries/pages/player/_page",
+    "src": "src/routes/player/+page.js",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/player/+page.svelte": {
+    "file": "entries/pages/player/_page.svelte.js",
+    "name": "entries/pages/player/_page.svelte",
+    "src": "src/routes/player/+page.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/protected/+layout.js": {
+    "file": "entries/pages/protected/_layout.js",
+    "name": "entries/pages/protected/_layout",
+    "src": "src/routes/protected/+layout.js",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/protected/+page.svelte": {
+    "file": "entries/pages/protected/_page.svelte.js",
+    "name": "entries/pages/protected/_page.svelte",
+    "src": "src/routes/protected/+page.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  },
+  "src/routes/public/+page.svelte": {
+    "file": "entries/pages/public/_page.svelte.js",
+    "name": "entries/pages/public/_page.svelte",
+    "src": "src/routes/public/+page.svelte",
+    "isEntry": true,
+    "imports": [
+      "_bundle.js"
+    ]
+  }
+}

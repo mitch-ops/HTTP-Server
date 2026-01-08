@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<link rel="icon" href="./favicon.png" />
+		<meta name="viewport" content="width=device-width" />
+		
+		<link href="./_app/immutable/assets/bundle.CKqYGxYy.css" rel="stylesheet">
+		<link rel="modulepreload" href="./_app/immutable/entry/start.BoLR2tNS.js">
+		<link rel="modulepreload" href="./_app/immutable/chunks/bundle.ySQj4W2q.js">
+		<link rel="modulepreload" href="./_app/immutable/entry/app.BQDBB_Ly.js">
+		<link rel="modulepreload" href="./_app/immutable/nodes/0.DpyxW7sX.js">
+		<link rel="modulepreload" href="./_app/immutable/nodes/5.CMqgbO8G.js"><!-- HEAD_svelte-10vq794_START --><link href="css/bootswatch-simplex.min.css" rel="stylesheet" type="text/css"><!-- HEAD_svelte-10vq794_END -->
+	</head>
+	<!-- read
+		https://kit.svelte.dev/docs/link-options#data-sveltekit-preload-data
+	-->
+	<body data-sveltekit-preload-data="tap">
+		<div style="display: contents">  <ul class="_toastContainer svelte-1u812xz"> </ul>   <div><nav class="navbar navbar-expand-md bg-light" data-bs-theme="light"><div class="container-fluid"><button class="navbar-toggler"> <span class="navbar-toggler-icon"></span> </button> <a to="/" class="navbar-brand" href="/">CS3214 Demo App Fall 2024</a>  </div></nav> <div class="container-fluid marketing"> <div data-svelte-h="svelte-1mtvij">Logging out...</div> </div> </div> 
+			
+			<script>
+				{
+					__sveltekit_wf6s3f = {
+						base: new URL(".", location).pathname.slice(0, -1)
+					};
+
+					const element = document.currentScript.parentElement;
+
+					const data = [null,null];
+
+					Promise.all([
+						import("./_app/immutable/entry/start.BoLR2tNS.js"),
+						import("./_app/immutable/entry/app.BQDBB_Ly.js")
+					]).then(([kit, app]) => {
+						kit.start(app, element, {
+							node_ids: [0, 5],
+							data,
+							form: null,
+							error: null
+						});
+					});
+				}
+			</script>
+		</div>
+	</body>
+</html>
