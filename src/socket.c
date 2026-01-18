@@ -35,6 +35,7 @@
  * Returns -1 on error, setting errno.
  * Returns socket file descriptor otherwise.
  */
+// Will probably tweak for ipv6
 int 
 socket_open_bind_listen(char * port_number_string, int backlog)
 {

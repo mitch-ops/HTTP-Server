@@ -41,7 +41,7 @@ char *server_root;
 static void
 server_loop(char *port_string)
 {
-    int accepting_socket = socket_open_bind_listen(port_string, 10000);
+    int accepting_socket = socket_open_bind_listen(port_string, 85820);
     while (accepting_socket != -1) {
         fprintf(stderr, "Waiting for client...\n");
         int client_socket = socket_accept_client(accepting_socket);

@@ -157,7 +157,11 @@ start_response(struct http_transaction * ta, buffer_t *res)
      * Respond with the highest version the client supports
      * as indicated in the version field of the request.
      */
-    buffer_appends(res, "HTTP/1.0 ");
+    if(ta->req_version == HTTP_1_1) {
+        buffer_appends(res, "HTTP/1.1 ");
+    } else {
+        buffer_appends(res, "HTTP/1.0 ");
+    }
 
     switch (ta->resp_status) {
     case HTTP_OK:
@@ -291,6 +295,15 @@ guess_mime_type(char *filename)
 
     /* hint: you need to add support for (at least) .css, .svg, and .mp4
      * You can grep /etc/mime.types for the correct types */
+     if (!strcasecmp(suffix, ".css"))
+        return "text/css";
+
+    if (!strcasecmp(suffix, ".svg"))
+        return "image/svg+xml";
+
+    if (!strcasecmp(suffix, ".mp4"))
+        return "video/mp4";
+
     return "text/plain";
 }
 
@@ -304,7 +317,19 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
     char *req_path = bufio_offset2ptr(ta->client->bufio, ta->req_path);
     // The code below is vulnerable to an attack.  Can you see
     // which?  Fix it to avoid indirect object reference (IDOR) attacks.
-    snprintf(fname, sizeof fname, "%s%s", basedir, req_path);
+    if (strstr(req_path, "..")) // TODO: Maybe use a strcmp instead?
+    {
+        return send_error(ta, HTTP_PERMISSION_DENIED, "Invalid Path.");
+    }
+    // Normalize /index.html
+    if (strcmp(req_path, "/"))
+    {
+        snprintf(fname, sizeof fname, "%s/index.html", basedir);
+    }
+    else {
+        snprintf(fname, sizeof fname, "%s%s", basedir, req_path);
+    }
+
 
     if (access(fname, R_OK) == -1) {
         if (errno == EACCES)
@@ -318,6 +343,24 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
     int rc = stat(fname, &st);
     /* Remove this line once your code handles this case */
     assert (!(html5_fallback && rc == 0 && S_ISDIR(st.st_mode)));
+    // Remove^
+    // Handle direcotires
+    if (S_ISDIR(st.st_mode)) {
+        char index_path[PATH_MAX];
+        snprintf(index_path, sizeof index_path, "%s/index.html", basedir);
+
+        if (access(index_path, R_OK) == 0) {
+            strcpy(basedir, index_path);
+            stat(basedir, &st);
+        } else {
+            if (html5_fallback) {
+                sprintf(basedir, sizeof basedir, "%s/index.html", basedir);
+                stat(basedir, &st);
+            } else {
+                return send_error(ta, HTTP_PERMISSION_DENIED, "Directory access denied.");
+            }
+        }
+    }
 
     if (rc == -1)
         return send_error(ta, HTTP_INTERNAL_ERROR, "Could not stat file.");
