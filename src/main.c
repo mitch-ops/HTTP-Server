@@ -41,7 +41,7 @@ char *server_root;
 static void
 server_loop(char *port_string)
 {
-    int accepting_socket = socket_open_bind_listen(port_string, 85820);
+    int accepting_socket = socket_open_bind_listen(port_string, 15820);
     while (accepting_socket != -1) {
         fprintf(stderr, "Waiting for client...\n");
         int client_socket = socket_accept_client(accepting_socket);
@@ -50,7 +50,9 @@ server_loop(char *port_string)
 
         struct http_client client;
         http_setup_client(&client, bufio_create(client_socket));
-        http_handle_transaction(&client);
+        while (http_handle_transaction(&client)) {
+            bufio_truncate(client.bufio); // not sure about this whole loop
+        }
         bufio_close(client.bufio);
     }
 }

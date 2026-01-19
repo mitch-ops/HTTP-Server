@@ -116,6 +116,19 @@ http_process_headers(struct http_transaction *ta)
         /* Handle other headers here. Both field_value and field_name
          * are zero-terminated strings.
          */
+        if (!strcasecmp(field_name, "Connection")) {
+            if (!strcasecmp(field_value, "close")) {
+                ta->close_connection = true;
+            } else if (!strcasecmp(field_value, "keep-alive")) {
+                ta->close_connection = false;
+            }
+        }
+
+        if (ta->req_version == HTTP_1_1) {
+            ta->close_connection = false;
+        } else {
+            ta->close_connection = true;
+        }
     }
 }
 
@@ -431,6 +444,20 @@ http_handle_transaction(struct http_client *self)
     http_add_header(&ta.resp_headers, "Server", "CS3214-Personal-Server");
     buffer_init(&ta.resp_body, 0);
 
+    // Add connection header
+    // if (ta.req_version == HTTP_1_1) {
+    //     http_add_header(&ta.resp_headers, "Connection", "keep-alive");
+    // } else {
+    //     http_add_header(&ta.resp_headers, "Connection", "close");
+    // }
+
+
+    if (ta.close_connection) {
+        http_add_header(&ta.resp_headers, "Connection", "close");
+    } else {
+        http_add_header(&ta.resp_headers, "Connection", "keep-alive");
+    }
+
     bool rc = false;
     char *req_path = bufio_offset2ptr(ta.client->bufio, ta.req_path);
     if (STARTS_WITH(req_path, "/api")) {
@@ -445,5 +472,6 @@ http_handle_transaction(struct http_client *self)
     buffer_delete(&ta.resp_headers);
     buffer_delete(&ta.resp_body);
 
-    return rc;
+    // return rc;
+    return !ta.close_connection;
 }

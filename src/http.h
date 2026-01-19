@@ -52,6 +52,7 @@ struct http_transaction
     buffer_t resp_body;
 
     struct http_client *client;
+    bool close_connection;
 };
 
 struct http_client
