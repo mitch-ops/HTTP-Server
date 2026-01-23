@@ -123,6 +123,24 @@ http_process_headers(struct http_transaction *ta)
                 ta->close_connection = false;
             }
         }
+        
+        // Handles bytes 100-200, prob have to expand later
+        // Parse range header
+        if (!strcasecmp(field_name, "Accept-Ranges")) { // idk if this field name is correct
+            // Expect: bytes=start-end
+            if (STARTS_WITH(field_name, "bytes=")) {
+                char *range = field_value + 6;
+                char *dash = strchr(range, '-');
+
+                if (dash) {
+                    *dash = '\0';
+                    ta->range_start = atoll(range);
+                    ta->range_end = atoll(dash + 1);
+                    ta->has_range = true;
+                }
+            }
+
+        }
 
         if (ta->req_version == HTTP_1_1) {
             ta->close_connection = false;
@@ -363,12 +381,12 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
         snprintf(index_path, sizeof index_path, "%s/index.html", basedir);
 
         if (access(index_path, R_OK) == 0) {
-            strcpy(basedir, index_path);
-            stat(basedir, &st);
+            strcpy(fname, index_path);
+            stat(fname, &st);
         } else {
             if (html5_fallback) {
-                sprintf(basedir, sizeof basedir, "%s/index.html", basedir);
-                stat(basedir, &st);
+                snprintf(fname, sizeof fname, "%s/index.html", basedir);
+                stat(fname, &st);
             } else {
                 return send_error(ta, HTTP_PERMISSION_DENIED, "Directory access denied.");
             }
@@ -387,7 +405,23 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
     http_add_header(&ta->resp_headers, "Content-Type", "%s", guess_mime_type(fname));
     off_t from = 0, to = st.st_size - 1;
 
-    off_t content_length = to + 1 - from;
+    // Apply range logic
+    if (ta->has_range) {
+        from = ta->range_start;
+        if (ta->range_end > 0 && ta->range_end < st.st_size) {
+            to = ta->range_end;
+        }
+
+        if (from > to || from >= st.st_size) {
+            return send_error(ta, HTTP_BAD_REQUEST, "Invalid Rnage");
+        }
+
+        ta->resp_status = HTTP_PARTIAL_CONTENT;
+
+        http_add_header(&ta->resp_headers, "Content-Range", "bytes= %ld-%ld/%ld", to, from, st.st_size);
+    }
+
+    off_t content_length = to + 1 - from; // Content-length for ranges
     add_content_length(&ta->resp_headers, content_length);
 
     bool success = send_response_header(ta);
@@ -458,15 +492,15 @@ http_handle_transaction(struct http_client *self)
         http_add_header(&ta.resp_headers, "Connection", "keep-alive");
     }
 
-    bool rc = false;
+    // bool rc = false;
     char *req_path = bufio_offset2ptr(ta.client->bufio, ta.req_path);
     if (STARTS_WITH(req_path, "/api")) {
-        rc = handle_api(&ta);
+        handle_api(&ta);
     } else
     if (STARTS_WITH(req_path, "/private")) {
         /* not implemented */
     } else {
-        rc = handle_static_asset(&ta, server_root);
+        handle_static_asset(&ta, server_root);
     }
 
     buffer_delete(&ta.resp_headers);

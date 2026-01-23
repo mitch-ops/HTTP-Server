@@ -53,6 +53,11 @@ struct http_transaction
 
     struct http_client *client;
     bool close_connection;
+
+    /* Range header parsing fields */
+    bool has_range;
+    off_t range_start;
+    off_t range_end;
 };
 
 struct http_client
