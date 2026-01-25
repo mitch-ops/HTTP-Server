@@ -36,77 +36,141 @@
  * Returns socket file descriptor otherwise.
  */
 // Will probably tweak for ipv6
-int 
-socket_open_bind_listen(char * port_number_string, int backlog)
+// int 
+// socket_open_bind_listen(char * port_number_string, int backlog)
+// {
+//     struct addrinfo *info, *pinfo;
+//     struct addrinfo hint;
+
+//     memset(&hint, 0, sizeof hint);
+
+//     hint.ai_family = AF_UNSPEC;
+//     hint.ai_socktype = SOCK_STREAM;
+//     hint.ai_flags = AI_PASSIVE |    // we're looking for an address to bind to
+//                     AI_NUMERICSERV; // service port is numeric, don't look in /etc/services
+
+//     hint.ai_protocol = IPPROTO_TCP; // only interested in TCP
+//     int rc = getaddrinfo(NULL, port_number_string, &hint, &info);
+//     if (rc != 0) {
+//         fprintf(stderr, "getaddrinfo error: %s\n", gai_strerror(rc));
+//         return -1;f
+//     }
+
+//     char printed_addr[1024];
+//     for (pinfo = info; pinfo; pinfo = pinfo->ai_next) {
+//         assert (pinfo->ai_protocol == IPPROTO_TCP);
+//         int rc = getnameinfo(pinfo->ai_addr, pinfo->ai_addrlen,
+//                              printed_addr, sizeof printed_addr, NULL, 0,
+//                              NI_NUMERICHOST);
+//         if (rc != 0) {
+//             fprintf(stderr, "getnameinfo error: %s\n", gai_strerror(rc));
+//             return -1;
+//         }
+
+//         /* Uncomment this to see the address returned
+//         printf("%s: %s\n", pinfo->ai_family == AF_INET ? "AF_INET" :
+//                            pinfo->ai_family == AF_INET6 ? "AF_INET6" : "?", 
+//                            printed_addr);
+//         */
+
+//         /* Skip any non-IPv4 addresses.  
+//          * Adding support for protocol independence/IPv6 is part of the project.
+//          */
+//         // if (pinfo->ai_family != AF_INET)
+//         //     continue;
+
+//         int s = socket(pinfo->ai_family, pinfo->ai_socktype, pinfo->ai_protocol);
+//         if (s == -1) {
+//             perror("socket");
+//             return -1;
+//         }
+
+//         // See https://stackoverflow.com/a/3233022 for a good explanation of what this does
+//         int opt = 1;
+//         setsockopt (s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof (opt));
+
+//         rc = bind(s, pinfo->ai_addr, pinfo->ai_addrlen);
+//         if (rc == -1) {
+//             perror("bind");
+//             close(s);
+//             return -1;
+//         }
+
+//         rc = listen(s, backlog);
+//         if (rc == -1) {
+//             perror("listen");
+//             close(s);
+//             return -1;
+//         }
+
+//         freeaddrinfo(info);
+//         return s;
+//     }
+//     fprintf(stderr, "No suitable address to bind port %s found\n", port_number_string);
+//     return -1;
+// }
+int
+socket_open_bind_listen(char *port_number_string, int backlog)
 {
     struct addrinfo *info, *pinfo;
     struct addrinfo hint;
+    int s = -1;
 
     memset(&hint, 0, sizeof hint);
+    hint.ai_socktype = SOCK_STREAM;
+    hint.ai_flags    = AI_PASSIVE | AI_NUMERICSERV;
+    hint.ai_protocol = IPPROTO_TCP;
 
-    hint.ai_flags = AI_PASSIVE |    // we're looking for an address to bind to
-                    AI_NUMERICSERV; // service port is numeric, don't look in /etc/services
+    /* ---------- PASS 1: IPv6 ---------- */
+    hint.ai_family = AF_INET6;
+    if (getaddrinfo(NULL, port_number_string, &hint, &info) == 0) {
+        for (pinfo = info; pinfo; pinfo = pinfo->ai_next) {
+            s = socket(pinfo->ai_family, pinfo->ai_socktype, pinfo->ai_protocol);
+            if (s == -1) continue;
 
-    hint.ai_protocol = IPPROTO_TCP; // only interested in TCP
-    int rc = getaddrinfo(NULL, port_number_string, &hint, &info);
-    if (rc != 0) {
-        fprintf(stderr, "getaddrinfo error: %s\n", gai_strerror(rc));
-        return -1;
-    }
+            int opt = 1;
+            setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
-    char printed_addr[1024];
-    for (pinfo = info; pinfo; pinfo = pinfo->ai_next) {
-        assert (pinfo->ai_protocol == IPPROTO_TCP);
-        int rc = getnameinfo(pinfo->ai_addr, pinfo->ai_addrlen,
-                             printed_addr, sizeof printed_addr, NULL, 0,
-                             NI_NUMERICHOST);
-        if (rc != 0) {
-            fprintf(stderr, "getnameinfo error: %s\n", gai_strerror(rc));
-            return -1;
-        }
+            // Enable dual-stack
+            int off = 0;
+            setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
 
-        /* Uncomment this to see the address returned
-        printf("%s: %s\n", pinfo->ai_family == AF_INET ? "AF_INET" :
-                           pinfo->ai_family == AF_INET6 ? "AF_INET6" : "?", 
-                           printed_addr);
-        */
+            if (bind(s, pinfo->ai_addr, pinfo->ai_addrlen) == 0 &&
+                listen(s, backlog) == 0) {
+                freeaddrinfo(info);
+                return s;
+            }
 
-        /* Skip any non-IPv4 addresses.  
-         * Adding support for protocol independence/IPv6 is part of the project.
-         */
-        if (pinfo->ai_family != AF_INET)
-            continue;
-
-        int s = socket(pinfo->ai_family, pinfo->ai_socktype, pinfo->ai_protocol);
-        if (s == -1) {
-            perror("socket");
-            return -1;
-        }
-
-        // See https://stackoverflow.com/a/3233022 for a good explanation of what this does
-        int opt = 1;
-        setsockopt (s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof (opt));
-
-        rc = bind(s, pinfo->ai_addr, pinfo->ai_addrlen);
-        if (rc == -1) {
-            perror("bind");
             close(s);
-            return -1;
         }
-
-        rc = listen(s, backlog);
-        if (rc == -1) {
-            perror("listen");
-            close(s);
-            return -1;
-        }
-
         freeaddrinfo(info);
-        return s;
     }
-    fprintf(stderr, "No suitable address to bind port %s found\n", port_number_string);
+
+    /* ---------- PASS 2: IPv4 fallback ---------- */
+    hint.ai_family = AF_INET;
+    if (getaddrinfo(NULL, port_number_string, &hint, &info) == 0) {
+        for (pinfo = info; pinfo; pinfo = pinfo->ai_next) {
+            s = socket(pinfo->ai_family, pinfo->ai_socktype, pinfo->ai_protocol);
+            if (s == -1) continue;
+
+            int opt = 1;
+            setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+            if (bind(s, pinfo->ai_addr, pinfo->ai_addrlen) == 0 &&
+                listen(s, backlog) == 0) {
+                freeaddrinfo(info);
+                return s;
+            }
+
+            close(s);
+        }
+        freeaddrinfo(info);
+    }
+
+    fprintf(stderr, "No suitable address found for port %s\n", port_number_string);
     return -1;
 }
+
 
 /**
  * Accept a client, blocking if necessary.
