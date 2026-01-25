@@ -126,7 +126,7 @@ http_process_headers(struct http_transaction *ta)
         
         // Handles bytes 100-200, prob have to expand later
         // Parse range header
-        if (!strcasecmp(field_name, "Accept-Ranges")) { // idk if this field name is correct
+        if (!strcasecmp(field_name, "Range")) { // idk if this field name is correct
             // Expect: bytes=start-end
             if (STARTS_WITH(field_name, "bytes=")) {
                 char *range = field_value + 6;
@@ -353,7 +353,7 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
         return send_error(ta, HTTP_PERMISSION_DENIED, "Invalid Path.");
     }
     // Normalize /index.html
-    if (strcmp(req_path, "/"))
+    if (!strcmp(req_path, "/"))
     {
         snprintf(fname, sizeof fname, "%s/index.html", basedir);
     }
@@ -440,6 +440,20 @@ out:
 static bool
 handle_api(struct http_transaction *ta)
 {
+    char *req_path = bufio_offset2ptr(ta->client->bufio, ta->req_path);
+
+    if (!strcmp(req_path, "/api/login") &&
+        ta->req_method == HTTP_GET) {
+
+        ta->resp_status = HTTP_OK;
+        http_add_header(&ta->resp_headers,
+                        "Content-Type",
+                        "application/json");
+
+        buffer_appends(&ta->resp_body, "{}");
+        return send_response(ta);
+    }
+
     return send_error(ta, HTTP_NOT_FOUND, "API not implemented");
 }
 

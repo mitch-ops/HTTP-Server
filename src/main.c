@@ -15,6 +15,7 @@
 #include "socket.h"
 #include "bufio.h"
 #include "main.h"
+#include <pthread.h>
 
 /* Implement HTML5 fallback.
  * If HTML5 fallback is implemented and activated, the server should
@@ -34,10 +35,27 @@ int token_expiration_time = 24 * 60 * 60;
 // root from which static files are served
 char *server_root;
 
-/*
- * A non-concurrent, iterative server that serves one client at a time.
- * For each client, it handles exactly 1 HTTP transaction.
+/**
+ * Each client has its own thread and 1.1 connection stay alive
  */
+static void *client_thread(void *arg)
+{
+    int client_socket = *(int*)arg;
+    free(arg);
+
+    struct bufio *bufio = bufio_create(client_socket);
+    struct http_client client;
+    http_setup_client(&client, bufio);
+
+    // Persistent connection
+    while (http_handle_transaction(&client)) {
+        // Keep serving requests
+    }
+
+    bufio_close(bufio);
+    return NULL;
+}
+
 static void
 server_loop(char *port_string)
 {
@@ -48,14 +66,22 @@ server_loop(char *port_string)
         if (client_socket == -1)
             return;
 
-        struct http_client client;
-        http_setup_client(&client, bufio_create(client_socket));
-        while (http_handle_transaction(&client)) {
-            bufio_truncate(client.bufio); // not sure about this whole loop
+        // thread stuff
+        pthread_t tid;
+        int *fdptr = malloc(sizeof(int)); // heap allocation per thread
+
+        *fdptr = client_socket;
+
+        if (pthread_create(&tid, NULL, client_thread, fdptr) != 0) {
+            perror("pthread_create");
+            free(fdptr);
+            continue;
         }
-        bufio_close(client.bufio);
+
+        pthread_detach(tid); // no zombie threads
     }
 }
+
 
 static void
 usage(char * av0)
