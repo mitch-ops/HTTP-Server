@@ -58,6 +58,12 @@ struct http_transaction
     bool has_range;
     off_t range_start;
     off_t range_end;
+
+    /* Authentication fileds*/
+    bool authenticated;
+    size_t auth_token_offset;
+    size_t auth_token_length;
+    jwt_t *jwt;
 };
 
 struct http_client

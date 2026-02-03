@@ -26,6 +26,7 @@
 #include "socket.h"
 #include "bufio.h"
 #include "main.h"
+#include <jansson.h>
 
 // Need macros here because of the sizeof
 #define CRLF "\r\n"
@@ -138,6 +139,24 @@ http_process_headers(struct http_transaction *ta)
                     ta->range_end = atoll(dash + 1);
                     ta->has_range = true;
                 }
+            }
+
+        }
+
+        // Process cookie header (jwt)
+        // Do not copy token just keep a pointer to bufio memory
+        if (!strcasecmp(field_name, "Cookie")) {
+            // Look for auth_jwt=<token>
+            char *cookie = field_value;
+            char *p = strstr(cookie, "auth_jwt=");
+            if (p) {
+                p += strlen("auth_jwt=");
+                char *end = strpbrk(p, ";\r\n");
+                if (!end) end = p + strlen(p);
+
+                // record offsets (offset is relative to the main bufio buffer)
+                ta->auth_token_offset = bufio_ptr2offset(ta->client->bufio, p);
+                ta->auth_token_length = end - p;
             }
 
         }
@@ -350,7 +369,7 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
     // which?  Fix it to avoid indirect object reference (IDOR) attacks.
     if (strstr(req_path, "..")) // TODO: Maybe use a strcmp instead?
     {
-        return send_error(ta, HTTP_PERMISSION_DENIED, "Invalid Path.");
+        return send_error(ta, HTTP_BAD_REQUEST, "Invalid Path.");
     }
     // Normalize /index.html
     if (!strcmp(req_path, "/"))
@@ -437,25 +456,193 @@ out:
     return success;
 }
 
+/* Validate token stored in ta->auth_token_offset/auth_token_len.
+ * If valid, sets ta->authenticated = true and ta->jwt = parsed jwt_t*.
+ * Returns true on valid token.
+ */
+const int MAX_TOKEN_LEN = 1024;
+static bool validate_jwt_token(struct http_transaction *ta)
+{
+    if (ta->auth_token_length == 0 || ta->auth_token_length >= MAX_TOKEN_LEN)
+        return false;
+
+    if (!ta->client || !ta->client->bufio)
+        return false;
+
+    char *bufptr = bufio_offset2ptr(ta->client->bufio, ta->auth_token_offset);
+
+    char token_copy[MAX_TOKEN_LEN];
+    memcpy(token_copy, bufptr, ta->auth_token_length);
+    token_copy[ta->auth_token_length] = '\0';
+
+    char *secret = getenv("SECRET");
+    if (!secret) return false;
+
+    jwt_t *decoded = NULL;
+    if (jwt_decode(&decoded, token_copy, (unsigned char *)secret, strlen(secret)) != 0) {
+        return false;
+    }
+
+    // check exp
+    time_t now = time(NULL);
+    long long exp = jwt_get_grant_int(decoded, "exp"); // returns numeric claim or 0
+    if (exp <= 0 || (time_t)exp < now) {
+        jwt_free(decoded);
+        return false;
+    }
+
+    // At this point token is valid
+    ta->jwt = decoded;
+    ta->authenticated = true;
+    return true;
+}
+
+static bool handle_api_login_post(struct http_transaction *ta)
+{
+    // parse body JSON
+    if (ta->req_content_len <= 0)
+        return send_error(ta, HTTP_BAD_REQUEST, "Missing body");
+
+    char *body = bufio_offset2ptr(ta->client->bufio, ta->req_body);
+
+    json_error_t err;
+    json_t *root = json_loadb(body, ta->req_content_len, 0, &err);
+    if (!root) return send_error(ta, HTTP_BAD_REQUEST, "Invalid JSON");
+
+    const char *user = json_string_value(json_object_get(root, "username"));
+    const char *pass = json_string_value(json_object_get(root, "password"));
+
+    const char *env_user = getenv("USER_NAME");
+    const char *env_pass = getenv("USER_PASS");
+    const char *secret = getenv("SECRET");
+
+    if (!env_user || !env_pass || !secret) {
+        json_decref(root);
+        return send_error(ta, HTTP_INTERNAL_ERROR, "Server misconfigured");
+    }
+
+    if (!user || !pass || strcmp(user, env_user) != 0 || strcmp(pass, env_pass) != 0) {
+        // wrong creds
+        json_decref(root);
+        ta->resp_status = HTTP_PERMISSION_DENIED;
+        http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+        buffer_appends(&ta->resp_body, "{}");
+        return send_response(ta);
+    }
+
+    // create JWT
+    jwt_t *out = NULL;
+    if (jwt_new(&out) != 0) {
+        json_decref(root);
+        return send_error(ta, HTTP_INTERNAL_ERROR, "Failed to create token");
+    }
+
+    time_t now = time(NULL);
+    time_t exp = now + token_expiration_time;
+
+    jwt_add_grant(out, "sub", env_user);
+    jwt_add_grant_int(out, "iat", now);
+    jwt_add_grant_int(out, "exp", exp);
+
+    if (jwt_set_alg(out, JWT_ALG_HS256, (unsigned char *)secret, strlen(secret)) != 0) {
+        jwt_free(out);
+        json_decref(root);
+        return send_error(ta, HTTP_INTERNAL_ERROR, "Failed to set alg");
+    }
+
+    char *encoded = jwt_encode_str(out);
+    if (!encoded) {
+        jwt_free(out);
+        json_decref(root);
+        return send_error(ta, HTTP_INTERNAL_ERROR, "Failed to encode token");
+    }
+
+    // Return claims in response body as JSON
+    json_t *claims = json_pack("{s:I,s:I,s:s}",
+                              "exp", (json_int_t)exp,
+                              "iat", (json_int_t)now,
+                              "sub", env_user);
+    char *claim_str = json_dumps(claims, 0);
+    buffer_appends(&ta->resp_body, claim_str);
+
+    ta->resp_status = HTTP_OK;
+    http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+
+    // Set cookie header: auth_jwt=<token>; Path=/; Max-Age=<exp_seconds>; HttpOnly; SameSite=Lax
+    http_add_header(&ta->resp_headers, "Set-Cookie",
+                    "auth_jwt=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax",
+                    encoded, token_expiration_time);
+
+    // cleanup
+    free(encoded);
+    json_decref(claims);
+    json_decref(root);
+    jwt_free(out);
+
+    return send_response(ta);
+}
+
+static bool handle_api_login_get(struct http_transaction *ta)
+{
+    if (!ta->authenticated) {
+        buffer_appends(&ta->resp_body, "{}");
+    } else {
+        // create JSON from ta->jwt grants
+        const char *sub = jwt_get_grant(ta->jwt, "sub");
+        long long iat = jwt_get_grant_int(ta->jwt, "iat");
+        long long exp = jwt_get_grant_int(ta->jwt, "exp");
+
+        json_t *claims = json_pack("{s:I,s:I,s:s}", "exp", (json_int_t)exp, "iat", (json_int_t)iat, "sub", sub);
+        char *s = json_dumps(claims, 0);
+        buffer_appends(&ta->resp_body, s);
+        free(s);
+        json_decref(claims);
+    }
+
+    ta->resp_status = HTTP_OK;
+    http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+    return send_response(ta);
+}
+
+static bool handle_api_logout_post(struct http_transaction *ta)
+{
+    ta->resp_status = HTTP_OK;
+    http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+
+    // instruct client to delete cookie
+    http_add_header(&ta->resp_headers, "Set-Cookie",
+                    "auth_jwt=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+
+    buffer_appends(&ta->resp_body, "{}");
+    return send_response(ta);
+}
+
 static bool
 handle_api(struct http_transaction *ta)
 {
     char *req_path = bufio_offset2ptr(ta->client->bufio, ta->req_path);
 
+    /* GET /api/login */
     if (!strcmp(req_path, "/api/login") &&
         ta->req_method == HTTP_GET) {
+        return handle_api_login_get(ta);
+    }
 
-        ta->resp_status = HTTP_OK;
-        http_add_header(&ta->resp_headers,
-                        "Content-Type",
-                        "application/json");
+    /* POST /api/login */
+    if (!strcmp(req_path, "/api/login") &&
+        ta->req_method == HTTP_POST) {
+        return handle_api_login_post(ta);
+    }
 
-        buffer_appends(&ta->resp_body, "{}");
-        return send_response(ta);
+    /* POST /api/logout */
+    if (!strcmp(req_path, "/api/logout") &&
+        ta->req_method == HTTP_POST) {
+        return handle_api_logout_post(ta);
     }
 
     return send_error(ta, HTTP_NOT_FOUND, "API not implemented");
 }
+
 
 /* Set up an http client, associating it with a bufio buffer. */
 void 
@@ -492,6 +679,11 @@ http_handle_transaction(struct http_client *self)
     http_add_header(&ta.resp_headers, "Server", "CS3214-Personal-Server");
     buffer_init(&ta.resp_body, 0);
 
+    // try to validate JWT once per transaction (if a token was present)
+    if (ta.auth_token_length > 0) {
+        validate_jwt_token(&ta);
+    }
+
     // Add connection header
     // if (ta.req_version == HTTP_1_1) {
     //     http_add_header(&ta.resp_headers, "Connection", "keep-alive");
@@ -512,7 +704,17 @@ http_handle_transaction(struct http_client *self)
         handle_api(&ta);
     } else
     if (STARTS_WITH(req_path, "/private")) {
-        /* not implemented */
+        /* not implemented */    
+        if (!ta.authenticated) {
+            // 403
+            ta.resp_status = HTTP_PERMISSION_DENIED;
+            http_add_header(&ta.resp_headers, "Content-Type", "text/plain");
+            buffer_appends(&ta.resp_body, "Permission Denied.");
+            send_response(&ta);
+        } else {
+            // serve static file
+            handle_static_asset(&ta, server_root);
+        }
     } else {
         handle_static_asset(&ta, server_root);
     }
