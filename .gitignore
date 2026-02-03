@@ -6,3 +6,4 @@ src/server
 src/jwt_demo_hs256
 src/jwt_demo_rs256
 .gitignore
+.vscode

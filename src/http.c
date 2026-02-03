@@ -27,6 +27,7 @@
 #include "bufio.h"
 #include "main.h"
 #include <jansson.h>
+#include <dirent.h>
 
 // Need macros here because of the sizeof
 #define CRLF "\r\n"
@@ -129,14 +130,15 @@ http_process_headers(struct http_transaction *ta)
         // Parse range header
         if (!strcasecmp(field_name, "Range")) { // idk if this field name is correct
             // Expect: bytes=start-end
-            if (STARTS_WITH(field_name, "bytes=")) {
+            if (!strncasecmp(field_value, "bytes=", 6)) {
                 char *range = field_value + 6;
                 char *dash = strchr(range, '-');
 
                 if (dash) {
                     *dash = '\0';
                     ta->range_start = atoll(range);
-                    ta->range_end = atoll(dash + 1);
+                    // ta->range_end = atoll(dash + 1);
+                    ta->range_end = (*(dash + 1) != '\0') ? atoll(dash + 1) : -1;
                     ta->has_range = true;
                 }
             }
@@ -437,11 +439,12 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
 
         ta->resp_status = HTTP_PARTIAL_CONTENT;
 
-        http_add_header(&ta->resp_headers, "Content-Range", "bytes= %ld-%ld/%ld", to, from, st.st_size);
+        http_add_header(&ta->resp_headers, "Content-Range", "bytes %ld-%ld/%ld", from, to, st.st_size);
     }
 
     off_t content_length = to + 1 - from; // Content-length for ranges
     add_content_length(&ta->resp_headers, content_length);
+    http_add_header(&ta->resp_headers, "Accept-Ranges", "bytes");
 
     bool success = send_response_header(ta);
     if (!success)
@@ -618,6 +621,61 @@ static bool handle_api_logout_post(struct http_transaction *ta)
 }
 
 static bool
+ends_with(const char *str, const char *suffix)
+{
+    size_t len1 = strlen(str);
+    size_t len2 = strlen(suffix);
+
+    if (len2 > len1)
+        return false;
+
+    return strcmp(str + len1 - len2, suffix) == 0;
+}
+
+static bool
+handle_api_video_get(struct http_transaction *ta)
+{
+    DIR *dir = opendir(server_root);
+    if (!dir)
+        return send_error(ta, HTTP_INTERNAL_ERROR, "opendir failed");
+
+    json_t *array = json_array();
+    struct dirent *ent;
+
+    while ((ent = readdir(dir)) != NULL) {
+        if (!ends_with(ent->d_name, ".mp4"))
+            continue;
+
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s/%s", server_root, ent->d_name);
+
+        struct stat st;
+        if (stat(path, &st) == -1)
+            continue;
+
+        json_t *obj = json_pack(
+            "{s:s, s:I}",
+            "name", ent->d_name,
+            "size", (json_int_t)st.st_size
+        );
+        json_array_append_new(array, obj);
+    }
+
+    closedir(dir);
+
+    char *json = json_dumps(array, 0);
+    json_decref(array);
+
+    ta->resp_status = HTTP_OK;
+    http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+    buffer_appends(&ta->resp_body, json);
+
+    free(json);
+    return send_response(ta);
+}
+
+
+static bool
 handle_api(struct http_transaction *ta)
 {
     char *req_path = bufio_offset2ptr(ta->client->bufio, ta->req_path);
@@ -638,6 +696,12 @@ handle_api(struct http_transaction *ta)
     if (!strcmp(req_path, "/api/logout") &&
         ta->req_method == HTTP_POST) {
         return handle_api_logout_post(ta);
+    }
+
+    /* GET /api/video */
+    if (!strcmp(req_path, "/api/video") &&
+        ta->req_method == HTTP_GET) {
+        return handle_api_video_get(ta);
     }
 
     return send_error(ta, HTTP_NOT_FOUND, "API not implemented");
