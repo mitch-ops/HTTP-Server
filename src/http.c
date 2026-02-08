@@ -505,9 +505,28 @@ static bool validate_jwt_token(struct http_transaction *ta)
         return false;
     }
 
-    // At this point token is valid
     ta->jwt = decoded;
     ta->authenticated = true;
+
+    /* Precompute JSON claims ONCE */
+    const char *sub = jwt_get_grant(decoded, "sub");
+    long long iat = jwt_get_grant_int(decoded, "iat");
+
+    // Small, fixed allocation — no json_pack, no json_dumps
+    ta->auth_json = malloc(128);
+    if (!ta->auth_json) {
+        jwt_free(decoded);
+        ta->authenticated = false;
+        return false;
+    }
+
+    ta->auth_json_len = snprintf(
+        ta->auth_json,
+        128,
+        "{\"exp\":%lld,\"iat\":%lld,\"sub\":\"%s\"}",
+        exp, iat, sub ? sub : ""
+    );
+
     return true;
 }
 
@@ -598,23 +617,15 @@ static bool handle_api_login_post(struct http_transaction *ta)
 
 static bool handle_api_login_get(struct http_transaction *ta)
 {
+    ta->resp_status = HTTP_OK;
+    http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+
     if (!ta->authenticated) {
         buffer_appends(&ta->resp_body, "{}");
     } else {
-        // create JSON from ta->jwt grants
-        const char *sub = jwt_get_grant(ta->jwt, "sub");
-        long long iat = jwt_get_grant_int(ta->jwt, "iat");
-        long long exp = jwt_get_grant_int(ta->jwt, "exp");
-
-        json_t *claims = json_pack("{s:I,s:I,s:s}", "exp", (json_int_t)exp, "iat", (json_int_t)iat, "sub", sub);
-        char *s = json_dumps(claims, 0);
-        buffer_appends(&ta->resp_body, s);
-        free(s);
-        json_decref(claims);
+        buffer_append(&ta->resp_body, ta->auth_json, ta->auth_json_len);
     }
 
-    ta->resp_status = HTTP_OK;
-    http_add_header(&ta->resp_headers, "Content-Type", "application/json");
     return send_response(ta);
 }
 

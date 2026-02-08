@@ -64,6 +64,9 @@ struct http_transaction
     size_t auth_token_offset;
     size_t auth_token_length;
     jwt_t *jwt;
+
+    char *auth_json;
+    size_t auth_json_len;
 };
 
 struct http_client
