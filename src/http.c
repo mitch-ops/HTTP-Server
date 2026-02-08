@@ -148,19 +148,34 @@ http_process_headers(struct http_transaction *ta)
         // Process cookie header (jwt)
         // Do not copy token just keep a pointer to bufio memory
         if (!strcasecmp(field_name, "Cookie")) {
-            // Look for auth_jwt=<token>
             char *cookie = field_value;
-            char *p = strstr(cookie, "auth_jwt=");
-            if (p) {
-                p += strlen("auth_jwt=");
-                char *end = strpbrk(p, ";\r\n");
-                if (!end) end = p + strlen(p);
+            char *saveptr = NULL;
 
-                // record offsets (offset is relative to the main bufio buffer)
-                ta->auth_token_offset = bufio_ptr2offset(ta->client->bufio, p);
-                ta->auth_token_length = end - p;
+            for (char *tok = strtok_r(cookie, ";", &saveptr);
+                 tok != NULL;
+                 tok = strtok_r(NULL, ";", &saveptr)) {
+                
+                // Trim leading spaces
+                while (*tok == ' ') tok++;
+                
+                char *eq = strchr(tok, '=');
+                if (!eq) continue;
+                
+                *eq = '\0';
+                char *name = tok;
+                char *value = eq + 1;
+                
+                if (strcmp(name, "auth_jwt") == 0) {
+                    char *end = strpbrk(value, "\r\n");
+                    if (!end) end = value + strlen(value);
+                
+                    ta->auth_token_offset =
+                        bufio_ptr2offset(ta->client->bufio, value);
+                    ta->auth_token_length = end - value;
+                
+                    break; // stop once we find the correct cookie
+                }
             }
-
         }
 
         if (ta->req_version == HTTP_1_1) {
@@ -733,6 +748,10 @@ http_handle_transaction(struct http_client *self)
         // To see the body, use this:
         // char *body = bufio_offset2ptr(ta.client->bufio, ta.req_body);
         // hexdump(body, ta.req_content_len);
+    }
+
+    if (ta.req_method == HTTP_UNKNOWN) {
+        return send_error(&ta, HTTP_NOT_IMPLEMENTED, "Method not implemented");
     }
 
     buffer_init(&ta.resp_headers, 1024);
