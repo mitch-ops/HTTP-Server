@@ -775,13 +775,6 @@ http_handle_transaction(struct http_client *self)
     }
 
     // Add connection header
-    // if (ta.req_version == HTTP_1_1) {
-    //     http_add_header(&ta.resp_headers, "Connection", "keep-alive");
-    // } else {
-    //     http_add_header(&ta.resp_headers, "Connection", "close");
-    // }
-
-
     if (ta.close_connection) {
         http_add_header(&ta.resp_headers, "Connection", "close");
     } else {
