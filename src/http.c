@@ -382,40 +382,36 @@ handle_static_asset(struct http_transaction *ta, char *basedir)
         snprintf(fname, sizeof fname, "%s%s", basedir, req_path);
     }
 
-
-    if (access(fname, R_OK) == -1) {
-        if (errno == EACCES)
-            return send_error(ta, HTTP_PERMISSION_DENIED, "Permission denied.");
-        else
-            return send_not_found(ta);
-    }
-
     // Determine file size
     struct stat st;
     int rc = stat(fname, &st);
     /* Remove this line once your code handles this case */
-    assert (!(html5_fallback && rc == 0 && S_ISDIR(st.st_mode)));
-    // Remove^
-    // Handle direcotires
-    if (S_ISDIR(st.st_mode)) {
-        char index_path[PATH_MAX];
-        snprintf(index_path, sizeof index_path, "%s/index.html", basedir);
+    // assert (!(html5_fallback && rc == 0 && S_ISDIR(st.st_mode)));
 
-        if (access(index_path, R_OK) == 0) {
-            strcpy(fname, index_path);
-            stat(fname, &st);
-        } else {
-            if (html5_fallback) {
-                snprintf(fname, sizeof fname, "%s/index.html", basedir);
-                stat(fname, &st);
+    if (rc == -1 || S_ISDIR(st.st_mode)) {
+        if (html5_fallback) {
+            char fallback[PATH_MAX];
+
+            if (!strcmp(req_path, "/")) {
+                snprintf(fallback, sizeof fallback, "%s/index.html", basedir);
             } else {
-                return send_error(ta, HTTP_PERMISSION_DENIED, "Directory access denied.");
+                snprintf(fallback, sizeof fallback, "%s%s.html", basedir, req_path);
             }
+
+            if (stat(fallback, &st) == 0 && !S_ISDIR(st.st_mode)) {
+                strcpy(fname, fallback);
+            } else {
+                snprintf(fallback, sizeof fallback, "%s/200.html", basedir);
+                if (stat(fallback, &st) == 0 && !S_ISDIR(st.st_mode)) {
+                    strcpy(fname, fallback);
+                } else {
+                    return send_not_found(ta);
+                }
+            }
+        } else {
+            return send_not_found(ta);
         }
     }
-
-    if (rc == -1)
-        return send_error(ta, HTTP_INTERNAL_ERROR, "Could not stat file.");
 
     int filefd = open(fname, O_RDONLY);
     if (filefd == -1) {
