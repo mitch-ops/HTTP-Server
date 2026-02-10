@@ -29,6 +29,30 @@
 #include <jansson.h>
 #include <dirent.h>
 
+static struct {
+    char *user_name;
+    char *user_pass;
+    char *secret;
+    size_t secret_len;
+    bool initialized;
+} auth_config = {0};
+
+void http_init_auth_config(void)
+{
+    auth_config.user_name = getenv("USER_NAME");
+    auth_config.user_pass = getenv("USER_PASS");
+    auth_config.secret = getenv("SECRET");
+    
+    if (auth_config.secret) {
+        auth_config.secret_len = strlen(auth_config.secret);
+    }
+    
+    auth_config.initialized = true;
+}
+
+static char EMPTY_JSON[] = "{}";
+static const size_t EMPTY_JSON_LEN = 2;
+
 // Need macros here because of the sizeof
 #define CRLF "\r\n"
 #define CR "\r"
@@ -477,93 +501,89 @@ out:
 const int MAX_TOKEN_LEN = 1024;
 static bool validate_jwt_token(struct http_transaction *ta)
 {
-    if (ta->auth_token_length == 0 || ta->auth_token_length >= MAX_TOKEN_LEN)
+    if (ta->auth_token_length == 0)
         return false;
 
-    if (!ta->client || !ta->client->bufio)
+    if (!auth_config.initialized || !auth_config.secret)
         return false;
 
-    char *bufptr = bufio_offset2ptr(ta->client->bufio, ta->auth_token_offset);
-
-    char token_copy[MAX_TOKEN_LEN];
-    memcpy(token_copy, bufptr, ta->auth_token_length);
+    char *token_str = bufio_offset2ptr(ta->client->bufio, ta->auth_token_offset);
+    char token_copy[ta->auth_token_length + 1];
+    memcpy(token_copy, token_str, ta->auth_token_length);
     token_copy[ta->auth_token_length] = '\0';
 
-    char *secret = getenv("SECRET");
-    if (!secret) return false;
+    jwt_t *jwt = NULL;
+    int rc = jwt_decode(&jwt, token_copy, 
+                        (unsigned char *)auth_config.secret, 
+                        auth_config.secret_len);
 
-    jwt_t *decoded = NULL;
-    if (jwt_decode(&decoded, token_copy, (unsigned char *)secret, strlen(secret)) != 0) {
+    if (rc != 0 || jwt == NULL)
         return false;
-    }
 
-    // check exp
+    time_t exp = jwt_get_grant_int(jwt, "exp");
     time_t now = time(NULL);
-    long long exp = jwt_get_grant_int(decoded, "exp"); // returns numeric claim or 0
-    if (exp <= 0 || (time_t)exp < now) {
-        jwt_free(decoded);
+
+    if (exp < now) {
+        jwt_free(jwt);
         return false;
     }
 
-    ta->jwt = decoded;
+    // Store JWT and claims for reuse
+    ta->jwt = jwt;
     ta->authenticated = true;
 
-    /* Precompute JSON claims ONCE */
-    const char *sub = jwt_get_grant(decoded, "sub");
-    long long iat = jwt_get_grant_int(decoded, "iat");
-
-    // Small, fixed allocation — no json_pack, no json_dumps
-    ta->auth_json = malloc(128);
-    if (!ta->auth_json) {
-        jwt_free(decoded);
-        ta->authenticated = false;
-        return false;
+    // Get claims once
+    char *claims = jwt_get_grants_json(jwt, NULL);
+    if (claims) {
+        ta->auth_json = claims;
+        ta->auth_json_len = strlen(claims);
     }
-
-    ta->auth_json_len = snprintf(
-        ta->auth_json,
-        128,
-        "{\"exp\":%lld,\"iat\":%lld,\"sub\":\"%s\"}",
-        exp, iat, sub ? sub : ""
-    );
 
     return true;
 }
 
 static bool handle_api_login_post(struct http_transaction *ta)
 {
-    // parse body JSON
-    if (ta->req_content_len <= 0)
-        return send_error(ta, HTTP_BAD_REQUEST, "Missing body");
+    // Early check for cached config
+    if (!auth_config.initialized || !auth_config.user_name || 
+        !auth_config.user_pass || !auth_config.secret) {
+        return send_error(ta, HTTP_INTERNAL_ERROR, "Server misconfigured");
+    }
+
+    // Quick body length check
+    if (ta->req_content_len <= 0 || ta->req_content_len > 1024) {
+        ta->resp_status = HTTP_BAD_REQUEST;
+        http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+        buffer_append(&ta->resp_body, EMPTY_JSON, EMPTY_JSON_LEN);
+        return send_response(ta);
+    }
 
     char *body = bufio_offset2ptr(ta->client->bufio, ta->req_body);
-
-    json_error_t err;
-    json_t *root = json_loadb(body, ta->req_content_len, 0, &err);
-    if (!root) return send_error(ta, HTTP_BAD_REQUEST, "Invalid JSON");
+    
+    json_error_t error;
+    json_t *root = json_loadb(body, ta->req_content_len, 0, &error);
+    if (!root) {
+        ta->resp_status = HTTP_BAD_REQUEST;
+        http_add_header(&ta->resp_headers, "Content-Type", "application/json");
+        buffer_append(&ta->resp_body, EMPTY_JSON, EMPTY_JSON_LEN);
+        return send_response(ta);
+    }
 
     const char *user = json_string_value(json_object_get(root, "username"));
     const char *pass = json_string_value(json_object_get(root, "password"));
 
-    const char *env_user = getenv("USER_NAME");
-    const char *env_pass = getenv("USER_PASS");
-    const char *secret = getenv("SECRET");
-
-    if (!env_user || !env_pass || !secret) {
-        json_decref(root);
-        return send_error(ta, HTTP_INTERNAL_ERROR, "Server misconfigured");
-    }
-
-    if (!user || !pass || strcmp(user, env_user) != 0 || strcmp(pass, env_pass) != 0) {
-        // wrong creds
+    // Fast credential check using cached values
+    if (!user || !pass || 
+        strcmp(user, auth_config.user_name) != 0 || 
+        strcmp(pass, auth_config.user_pass) != 0) {
         json_decref(root);
         ta->resp_status = HTTP_PERMISSION_DENIED;
         http_add_header(&ta->resp_headers, "Content-Type", "application/json");
-        buffer_appends(&ta->resp_body, "{}");
+        buffer_append(&ta->resp_body, EMPTY_JSON, EMPTY_JSON_LEN);
         return send_response(ta);
     }
 
-    // create JWT
+    // Create JWT (this is the expensive part we can't avoid)
     jwt_t *out = NULL;
     if (jwt_new(&out) != 0) {
         json_decref(root);
@@ -573,11 +593,14 @@ static bool handle_api_login_post(struct http_transaction *ta)
     time_t now = time(NULL);
     time_t exp = now + token_expiration_time;
 
-    jwt_add_grant(out, "sub", env_user);
+    jwt_add_grant(out, "sub", auth_config.user_name);
     jwt_add_grant_int(out, "iat", now);
     jwt_add_grant_int(out, "exp", exp);
 
-    if (jwt_set_alg(out, JWT_ALG_HS256, (unsigned char *)secret, strlen(secret)) != 0) {
+    // Use cached secret and length
+    if (jwt_set_alg(out, JWT_ALG_HS256, 
+                    (unsigned char *)auth_config.secret, 
+                    auth_config.secret_len) != 0) {
         jwt_free(out);
         json_decref(root);
         return send_error(ta, HTTP_INTERNAL_ERROR, "Failed to set alg");
@@ -590,25 +613,32 @@ static bool handle_api_login_post(struct http_transaction *ta)
         return send_error(ta, HTTP_INTERNAL_ERROR, "Failed to encode token");
     }
 
-    // Return claims in response body as JSON
-    json_t *claims = json_pack("{s:I,s:I,s:s}",
-                              "exp", (json_int_t)exp,
-                              "iat", (json_int_t)now,
-                              "sub", env_user);
-    char *claim_str = json_dumps(claims, 0);
-    buffer_appends(&ta->resp_body, claim_str);
-
+    // Build response body directly in buffer to avoid intermediate allocation
     ta->resp_status = HTTP_OK;
     http_add_header(&ta->resp_headers, "Content-Type", "application/json");
 
-    // Set cookie header: auth_jwt=<token>; Path=/; Max-Age=<exp_seconds>; HttpOnly; SameSite=Lax
+    // Manual JSON construction is faster than json_pack for simple objects
+    buffer_appends(&ta->resp_body, "{\"exp\":");
+    char exp_str[32];
+    int exp_len = snprintf(exp_str, sizeof(exp_str), "%ld", (long)exp);
+    buffer_append(&ta->resp_body, exp_str, exp_len);
+    
+    buffer_appends(&ta->resp_body, ",\"iat\":");
+    char iat_str[32];
+    int iat_len = snprintf(iat_str, sizeof(iat_str), "%ld", (long)now);
+    buffer_append(&ta->resp_body, iat_str, iat_len);
+    
+    buffer_appends(&ta->resp_body, ",\"sub\":\"");
+    buffer_appends(&ta->resp_body, auth_config.user_name);
+    buffer_appends(&ta->resp_body, "\"}");
+
+    // Set cookie header
     http_add_header(&ta->resp_headers, "Set-Cookie",
                     "auth_jwt=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax",
                     encoded, token_expiration_time);
 
-    // cleanup
+    // Cleanup
     free(encoded);
-    json_decref(claims);
     json_decref(root);
     jwt_free(out);
 
@@ -621,7 +651,7 @@ static bool handle_api_login_get(struct http_transaction *ta)
     http_add_header(&ta->resp_headers, "Content-Type", "application/json");
 
     if (!ta->authenticated) {
-        buffer_appends(&ta->resp_body, "{}");
+        buffer_append(&ta->resp_body, EMPTY_JSON, EMPTY_JSON_LEN);
     } else {
         buffer_append(&ta->resp_body, ta->auth_json, ta->auth_json_len);
     }
@@ -633,12 +663,9 @@ static bool handle_api_logout_post(struct http_transaction *ta)
 {
     ta->resp_status = HTTP_OK;
     http_add_header(&ta->resp_headers, "Content-Type", "application/json");
-
-    // instruct client to delete cookie
     http_add_header(&ta->resp_headers, "Set-Cookie",
                     "auth_jwt=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
-
-    buffer_appends(&ta->resp_body, "{}");
+    buffer_append(&ta->resp_body, EMPTY_JSON, EMPTY_JSON_LEN);
     return send_response(ta);
 }
 

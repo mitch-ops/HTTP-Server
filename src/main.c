@@ -132,6 +132,8 @@ main(int ac, char *av[])
 
     if (port_string == NULL)
         usage(av[0]);
+    
+    http_init_auth_config();
 
     /* We ignore SIGPIPE to prevent the process from terminating when it tries
      * to send data to a connection that the client already closed.

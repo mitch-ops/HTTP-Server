@@ -74,6 +74,7 @@ struct http_client
     struct bufio *bufio;
 };
 
+void http_init_auth_config(void);
 void http_setup_client(struct http_client *, struct bufio *bufio);
 bool http_handle_transaction(struct http_client *);
 void http_add_header(buffer_t *resp, char *key, char *fmt, ...);
